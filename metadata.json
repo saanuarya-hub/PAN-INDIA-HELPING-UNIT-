@@ -1,0 +1,6 @@
+{
+  "name": "PIHU",
+  "description": "PIHU – Pan India Helping Unit: Bilingual rural development ecosystem connecting villages, SHGs, Village Mother Groups, member IDs, and artisan marketplace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

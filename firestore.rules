@@ -1,0 +1,538 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isBootstrappedSuperAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'sandeepkmrds@gmail.com';
+    }
+    function isAdmin() {
+      return isBootstrappedSuperAdmin() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() ||
+             (isSignedIn() &&
+              exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'SUPER_ADMIN');
+    }
+
+    // --- 1. USERS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.email is string && data.email.size() <= 150 &&
+             data.role in ['SUPER_ADMIN', 'DISTRICT_ADMIN', 'BLOCK_COORDINATOR', 'PANCHAYAT_COORDINATOR', 'VMG_ADMIN', 'REGISTERED_MEMBER', 'SELLER_ENTREPRENEUR'] &&
+             data.preferredLanguage in ['EN', 'HI'] &&
+             (!('assignedDistrict' in data) || data.assignedDistrict == null || (data.assignedDistrict is string && data.assignedDistrict.size() <= 80)) &&
+             (!('assignedBlock' in data) || data.assignedBlock == null || (data.assignedBlock is string && data.assignedBlock.size() <= 80)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+                       isSignedIn() &&
+                       (request.auth.uid == userId || isSuperAdmin()) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'preferredLanguage', 'assignedDistrict', 'assignedBlock', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming()) &&
+                       (incoming().role == 'REGISTERED_MEMBER' || isBootstrappedSuperAdmin() || isSuperAdmin());
+
+      allow update: if isValidId(userId) &&
+                       isSignedIn() &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'preferredLanguage', 'assignedDistrict', 'assignedBlock', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          incoming().role == existing().role &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 2. ADMINS ---
+    function isValidAdminRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.role in ['SUPER_ADMIN', 'DISTRICT_ADMIN', 'BLOCK_COORDINATOR', 'PANCHAYAT_COORDINATOR', 'VMG_ADMIN'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+                       isSignedIn() &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll(['userId', 'email', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'role', 'createdAt', 'updatedAt']) &&
+                       isValidAdminRecord(incoming()) &&
+                       ((isBootstrappedSuperAdmin() && request.auth.uid == userId) || isSuperAdmin());
+
+      allow update: if isValidId(userId) &&
+                       isSuperAdmin() &&
+                       isValidAdminRecord(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isSuperAdmin() && userId != request.auth.uid;
+    }
+
+    // --- 3. MEMBER REGISTRATIONS (PII PROTECTED) ---
+    function isValidMemberRegistration(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.memberId is string && data.memberId.size() <= 40 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+             data.guardianName is string && data.guardianName.size() >= 2 && data.guardianName.size() <= 100 &&
+             data.gender is string && data.gender.size() >= 1 && data.gender.size() <= 30 &&
+             data.dob is string && data.dob.size() >= 4 && data.dob.size() <= 20 &&
+             data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 120)) &&
+             data.aadhaarConsent is bool &&
+             (!('aadhaarLast4' in data) || data.aadhaarLast4 == null || (data.aadhaarLast4 is string && data.aadhaarLast4.size() <= 4)) &&
+             data.address is string && data.address.size() >= 3 && data.address.size() <= 250 &&
+             data.state is string && data.state.size() >= 2 && data.state.size() <= 60 &&
+             data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+             data.block is string && data.block.size() >= 2 && data.block.size() <= 60 &&
+             data.panchayat is string && data.panchayat.size() >= 2 && data.panchayat.size() <= 80 &&
+             data.village is string && data.village.size() >= 2 && data.village.size() <= 80 &&
+             data.pinCode is string && data.pinCode.size() >= 6 && data.pinCode.size() <= 10 &&
+             data.occupation is string && data.occupation.size() >= 2 && data.occupation.size() <= 80 &&
+             (!('shgName' in data) || data.shgName == null || (data.shgName is string && data.shgName.size() <= 100)) &&
+             data.membershipCategory is string && data.membershipCategory.size() >= 2 && data.membershipCategory.size() <= 80 &&
+             data.skillsInterests is string && data.skillsInterests.size() <= 300 &&
+             data.bankDetailsConsent is bool &&
+             (!('bankAccountMasked' in data) || data.bankAccountMasked == null || (data.bankAccountMasked is string && data.bankAccountMasked.size() <= 30)) &&
+             (!('ifscCode' in data) || data.ifscCode == null || (data.ifscCode is string && data.ifscCode.size() <= 20)) &&
+             (!('photoUri' in data) || data.photoUri == null || (data.photoUri is string && data.photoUri.size() <= 500)) &&
+             data.consentAccepted == true &&
+             data.status in ['PENDING', 'APPROVED', 'RETURNED', 'REJECTED'] &&
+             (!('approvalNote' in data) || data.approvalNote == null || (data.approvalNote is string && data.approvalNote.size() <= 300)) &&
+             (!('approvedBy' in data) || data.approvedBy == null || (data.approvedBy is string && data.approvedBy.size() <= 120)) &&
+             data.approvalHistory is list && data.approvalHistory.size() <= 20 &&
+             (data.approvalHistory.size() == 0 || data.approvalHistory[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /member_registrations/{registrationId} {
+      allow get: if isValidId(registrationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(registrationId) &&
+                       isSignedIn() &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().memberId == '' &&
+                       incoming().keys().hasAll([
+                         'userId', 'memberId', 'fullName', 'guardianName', 'gender', 'dob', 'mobile',
+                         'aadhaarConsent', 'address', 'state', 'district', 'block', 'panchayat', 'village',
+                         'pinCode', 'occupation', 'membershipCategory', 'skillsInterests', 'bankDetailsConsent',
+                         'consentAccepted', 'status', 'approvalHistory', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'memberId', 'fullName', 'guardianName', 'gender', 'dob', 'mobile', 'email',
+                         'aadhaarConsent', 'aadhaarLast4', 'address', 'state', 'district', 'block', 'panchayat', 'village',
+                         'pinCode', 'occupation', 'shgName', 'membershipCategory', 'skillsInterests', 'bankDetailsConsent',
+                         'bankAccountMasked', 'ifscCode', 'photoUri', 'consentAccepted', 'status', 'approvalNote',
+                         'approvedBy', 'approvalHistory', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMemberRegistration(incoming());
+
+      allow update: if isValidId(registrationId) &&
+                       isSignedIn() &&
+                       isValidMemberRegistration(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'fullName', 'guardianName', 'gender', 'dob', 'mobile', 'email',
+                           'address', 'state', 'district', 'block', 'panchayat', 'village',
+                           'pinCode', 'occupation', 'shgName', 'membershipCategory', 'skillsInterests',
+                           'status', 'memberId', 'approvalNote', 'approvedBy', 'approvalHistory', 'updatedAt'
+                         ])) ||
+                         (existing().userId == request.auth.uid &&
+                          existing().status in ['PENDING', 'RETURNED'] &&
+                          incoming().status == 'PENDING' &&
+                          incoming().memberId == existing().memberId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'fullName', 'guardianName', 'gender', 'dob', 'mobile', 'email',
+                            'aadhaarConsent', 'aadhaarLast4', 'address', 'state', 'district', 'block',
+                            'panchayat', 'village', 'pinCode', 'occupation', 'shgName', 'membershipCategory',
+                            'skillsInterests', 'bankDetailsConsent', 'bankAccountMasked', 'ifscCode',
+                            'photoUri', 'status', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 4. VILLAGE MOTHER GROUPS (VMG) ---
+    function isValidVmg(data) {
+      return data.vmgCode is string && data.vmgCode.size() <= 40 &&
+             data.groupName is string && data.groupName.size() >= 2 && data.groupName.size() <= 120 &&
+             data.formationDate is string && data.formationDate.size() >= 4 && data.formationDate.size() <= 20 &&
+             data.state is string && data.state.size() >= 2 && data.state.size() <= 60 &&
+             data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+             data.block is string && data.block.size() >= 2 && data.block.size() <= 60 &&
+             data.panchayat is string && data.panchayat.size() >= 2 && data.panchayat.size() <= 80 &&
+             data.village is string && data.village.size() >= 2 && data.village.size() <= 80 &&
+             data.objectives is string && data.objectives.size() >= 2 && data.objectives.size() <= 500 &&
+             data.activities is string && data.activities.size() <= 500 &&
+             data.presidentName is string && data.presidentName.size() >= 2 && data.presidentName.size() <= 100 &&
+             data.secretaryName is string && data.secretaryName.size() >= 2 && data.secretaryName.size() <= 100 &&
+             data.treasurerName is string && data.treasurerName.size() >= 2 && data.treasurerName.size() <= 100 &&
+             (!('productionCoordinator' in data) || data.productionCoordinator == null || (data.productionCoordinator is string && data.productionCoordinator.size() <= 100)) &&
+             (!('marketingCoordinator' in data) || data.marketingCoordinator == null || (data.marketingCoordinator is string && data.marketingCoordinator.size() <= 100)) &&
+             (!('logisticsCoordinator' in data) || data.logisticsCoordinator == null || (data.logisticsCoordinator is string && data.logisticsCoordinator.size() <= 100)) &&
+             data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 500 &&
+             data.memberSummary is list && data.memberSummary.size() <= 50 &&
+             (data.memberSummary.size() == 0 || data.memberSummary[0] is string) &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.status in ['PENDING', 'APPROVED', 'RETURNED'] &&
+             (!('approvalNote' in data) || data.approvalNote == null || (data.approvalNote is string && data.approvalNote.size() <= 300)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /vmgs/{vmgId} {
+      allow get: if isValidId(vmgId) && isSignedIn() && (existing().status == 'APPROVED' || existing().createdByUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.status == 'APPROVED' || resource.data.createdByUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(vmgId) &&
+                       isSignedIn() &&
+                       incoming().createdByUid == request.auth.uid &&
+                       (isAdmin() || (incoming().status == 'PENDING' && incoming().vmgCode == '')) &&
+                       incoming().keys().hasAll([
+                         'vmgCode', 'groupName', 'formationDate', 'state', 'district', 'block', 'panchayat',
+                         'village', 'objectives', 'activities', 'presidentName', 'secretaryName', 'treasurerName',
+                         'memberCount', 'memberSummary', 'createdByUid', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'vmgCode', 'groupName', 'formationDate', 'state', 'district', 'block', 'panchayat',
+                         'village', 'objectives', 'activities', 'presidentName', 'secretaryName', 'treasurerName',
+                         'productionCoordinator', 'marketingCoordinator', 'logisticsCoordinator',
+                         'memberCount', 'memberSummary', 'createdByUid', 'status', 'approvalNote', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidVmg(incoming());
+
+      allow update: if isValidId(vmgId) &&
+                       isSignedIn() &&
+                       isValidVmg(incoming()) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'vmgCode', 'groupName', 'objectives', 'activities', 'presidentName', 'secretaryName',
+                           'treasurerName', 'productionCoordinator', 'marketingCoordinator', 'logisticsCoordinator',
+                           'memberCount', 'memberSummary', 'status', 'approvalNote', 'updatedAt'
+                         ])) ||
+                         (existing().createdByUid == request.auth.uid &&
+                          incoming().status == existing().status &&
+                          incoming().vmgCode == existing().vmgCode &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'objectives', 'activities', 'presidentName', 'secretaryName', 'treasurerName',
+                            'productionCoordinator', 'marketingCoordinator', 'logisticsCoordinator',
+                            'memberCount', 'memberSummary', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if false;
+
+      // VMG Meetings subcollection
+      match /meetings/{meetingId} {
+        allow get: if isValidId(vmgId) && isValidId(meetingId) && isSignedIn() &&
+                      (existing().createdByUid == request.auth.uid || isAdmin() ||
+                       get(/databases/$(database)/documents/vmgs/$(vmgId)).data.status == 'APPROVED');
+        allow list: if isValidId(vmgId) && isSignedIn() &&
+                       (resource.data.createdByUid == request.auth.uid || isAdmin() ||
+                        get(/databases/$(database)/documents/vmgs/$(vmgId)).data.status == 'APPROVED');
+
+        allow create: if isValidId(vmgId) && isValidId(meetingId) &&
+                         isSignedIn() &&
+                         exists(/databases/$(database)/documents/vmgs/$(vmgId)) &&
+                         incoming().vmgId == vmgId &&
+                         incoming().createdByUid == request.auth.uid &&
+                         (isAdmin() || get(/databases/$(database)/documents/vmgs/$(vmgId)).data.createdByUid == request.auth.uid) &&
+                         incoming().keys().hasAll(['vmgId', 'createdByUid', 'meetingDate', 'agenda', 'attendeeCount', 'attendeesNote', 'minutes', 'resolutions', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['vmgId', 'createdByUid', 'meetingDate', 'agenda', 'attendeeCount', 'attendeesNote', 'minutes', 'resolutions', 'createdAt', 'updatedAt']) &&
+                         incoming().meetingDate is string && incoming().meetingDate.size() >= 4 && incoming().meetingDate.size() <= 20 &&
+                         incoming().agenda is string && incoming().agenda.size() >= 2 && incoming().agenda.size() <= 200 &&
+                         incoming().attendeeCount is int && incoming().attendeeCount >= 0 && incoming().attendeeCount <= 500 &&
+                         incoming().attendeesNote is string && incoming().attendeesNote.size() <= 500 &&
+                         incoming().minutes is string && incoming().minutes.size() >= 2 && incoming().minutes.size() <= 1000 &&
+                         incoming().resolutions is string && incoming().resolutions.size() <= 1000 &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // --- 5. SELLERS ---
+    function isValidSeller(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 100 &&
+             data.shgOrEnterpriseName is string && data.shgOrEnterpriseName.size() >= 2 && data.shgOrEnterpriseName.size() <= 120 &&
+             data.village is string && data.village.size() >= 2 && data.village.size() <= 80 &&
+             data.block is string && data.block.size() >= 2 && data.block.size() <= 60 &&
+             data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+             data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 &&
+             data.categoryFocus is string && data.categoryFocus.size() >= 2 && data.categoryFocus.size() <= 100 &&
+             (!('fssaiNumber' in data) || data.fssaiNumber == null || (data.fssaiNumber is string && data.fssaiNumber.size() <= 30)) &&
+             data.hasFssaiCompliance is bool &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /sellers/{sellerId} {
+      allow get: if isValidId(sellerId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(sellerId) &&
+                       isSignedIn() &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['userId', 'sellerName', 'shgOrEnterpriseName', 'village', 'block', 'district', 'mobile', 'categoryFocus', 'hasFssaiCompliance', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'sellerName', 'shgOrEnterpriseName', 'village', 'block', 'district', 'mobile', 'categoryFocus', 'fssaiNumber', 'hasFssaiCompliance', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidSeller(incoming());
+
+      allow update: if isValidId(sellerId) &&
+                       isAdmin() &&
+                       isValidSeller(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hasFssaiCompliance', 'fssaiNumber', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 6. MARKETPLACE PRODUCTS ---
+    function isValidProduct(data) {
+      return data.sellerUid is string && data.sellerUid.size() >= 1 && data.sellerUid.size() <= 128 &&
+             data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 100 &&
+             data.shgName is string && data.shgName.size() >= 2 && data.shgName.size() <= 120 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             (!('nameHi' in data) || data.nameHi == null || (data.nameHi is string && data.nameHi.size() <= 120)) &&
+             data.description is string && data.description.size() >= 2 && data.description.size() <= 600 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
+             data.village is string && data.village.size() >= 2 && data.village.size() <= 80 &&
+             data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+             data.priceInr is number && data.priceInr >= 0 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40 &&
+             data.stock is int && data.stock >= 0 && data.stock <= 100000 &&
+             data.specifications is string && data.specifications.size() <= 400 &&
+             (!('mfgDate' in data) || data.mfgDate == null || (data.mfgDate is string && data.mfgDate.size() <= 30)) &&
+             (!('expiryDate' in data) || data.expiryDate == null || (data.expiryDate is string && data.expiryDate.size() <= 30)) &&
+             data.licenceInfo is string && data.licenceInfo.size() <= 200 &&
+             data.fssaiCompliant is bool &&
+             data.requiresFssai is bool &&
+             (!('imageKey' in data) || data.imageKey == null || (data.imageKey is string && data.imageKey.size() <= 500)) &&
+             data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             (!(data.requiresFssai == true && data.approvalStatus == 'APPROVED') || data.fssaiCompliant == true) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isSignedIn() && (existing().approvalStatus == 'APPROVED' || existing().sellerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.approvalStatus == 'APPROVED' || resource.data.sellerUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(productId) &&
+                       isSignedIn() &&
+                       incoming().sellerUid == request.auth.uid &&
+                       (isAdmin() || incoming().approvalStatus == 'PENDING') &&
+                       incoming().keys().hasAll([
+                         'sellerUid', 'sellerName', 'shgName', 'name', 'description', 'category',
+                         'village', 'district', 'priceInr', 'unit', 'stock', 'specifications',
+                         'licenceInfo', 'fssaiCompliant', 'requiresFssai', 'approvalStatus', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'sellerUid', 'sellerName', 'shgName', 'name', 'nameHi', 'description', 'category',
+                         'village', 'district', 'priceInr', 'unit', 'stock', 'specifications', 'mfgDate',
+                         'expiryDate', 'licenceInfo', 'fssaiCompliant', 'requiresFssai', 'imageKey',
+                         'approvalStatus', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidProduct(incoming());
+
+      allow update: if isValidId(productId) &&
+                       isSignedIn() &&
+                       isValidProduct(incoming()) &&
+                       incoming().sellerUid == existing().sellerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'approvalStatus', 'stock', 'priceInr', 'fssaiCompliant', 'licenceInfo', 'updatedAt'
+                         ])) ||
+                         (existing().sellerUid == request.auth.uid &&
+                          incoming().approvalStatus == existing().approvalStatus &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'priceInr', 'description', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 7. ORDER REQUESTS ---
+    function isValidOrder(data) {
+      return data.buyerUid is string && data.buyerUid.size() >= 1 && data.buyerUid.size() <= 128 &&
+             data.buyerName is string && data.buyerName.size() >= 2 && data.buyerName.size() <= 100 &&
+             data.buyerPhone is string && data.buyerPhone.size() >= 10 && data.buyerPhone.size() <= 15 &&
+             data.deliveryVillageAddress is string && data.deliveryVillageAddress.size() >= 3 && data.deliveryVillageAddress.size() <= 250 &&
+             data.itemsSummary is list && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 30 &&
+             data.itemsSummary[0] is string &&
+             data.totalAmountInr is number && data.totalAmountInr >= 0 &&
+             data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 500 &&
+             data.status in ['REQUESTED', 'CONFIRMED', 'DISPATCHED', 'COMPLETED', 'CANCELLED'] &&
+             data.paymentMode == 'ENQUIRY_ONLY' &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 300)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().buyerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.buyerUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(orderId) &&
+                       isSignedIn() &&
+                       incoming().buyerUid == request.auth.uid &&
+                       incoming().status == 'REQUESTED' &&
+                       incoming().keys().hasAll(['buyerUid', 'buyerName', 'buyerPhone', 'deliveryVillageAddress', 'itemsSummary', 'totalAmountInr', 'itemCount', 'status', 'paymentMode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['buyerUid', 'buyerName', 'buyerPhone', 'deliveryVillageAddress', 'itemsSummary', 'totalAmountInr', 'itemCount', 'status', 'paymentMode', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidOrder(incoming());
+
+      allow update: if isValidId(orderId) &&
+                       isSignedIn() &&
+                       isValidOrder(incoming()) &&
+                       incoming().buyerUid == existing().buyerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])) ||
+                         (existing().buyerUid == request.auth.uid &&
+                          existing().status == 'REQUESTED' &&
+                          incoming().status == 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 8. ENQUIRIES ---
+    function isValidEnquiry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 100 &&
+             (!('senderEmail' in data) || data.senderEmail == null || (data.senderEmail is string && data.senderEmail.size() <= 120)) &&
+             data.senderPhone is string && data.senderPhone.size() >= 10 && data.senderPhone.size() <= 15 &&
+             data.enquiryType in ['GENERAL', 'PRODUCT', 'CSR_PARTNERSHIP', 'SCHEME_HELP'] &&
+             data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 150 &&
+             data.message is string && data.message.size() >= 2 && data.message.size() <= 1000 &&
+             (!('productId' in data) || data.productId == null || (data.productId is string && data.productId.size() <= 128)) &&
+             data.status in ['OPEN', 'IN_REVIEW', 'RESOLVED'] &&
+             (!('adminReply' in data) || data.adminReply == null || (data.adminReply is string && data.adminReply.size() <= 500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /enquiries/{enquiryId} {
+      allow get: if isValidId(enquiryId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(enquiryId) &&
+                       isSignedIn() &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().keys().hasAll(['userId', 'senderName', 'senderPhone', 'enquiryType', 'subject', 'message', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'senderName', 'senderEmail', 'senderPhone', 'enquiryType', 'subject', 'message', 'productId', 'status', 'adminReply', 'createdAt', 'updatedAt']) &&
+                       isValidEnquiry(incoming());
+
+      allow update: if isValidId(enquiryId) &&
+                       isAdmin() &&
+                       isValidEnquiry(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 9. SITE ANNOUNCEMENTS (CMS) ---
+    function isValidAnnouncement(data) {
+      return data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 150 &&
+             data.titleHi is string && data.titleHi.size() >= 2 && data.titleHi.size() <= 150 &&
+             data.bodyEn is string && data.bodyEn.size() >= 2 && data.bodyEn.size() <= 1000 &&
+             data.bodyHi is string && data.bodyHi.size() >= 2 && data.bodyHi.size() <= 1000 &&
+             data.tag is string && data.tag.size() >= 2 && data.tag.size() <= 40 &&
+             data.published is bool &&
+             data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /site_announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && isSignedIn() && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.published == true || isAdmin());
+
+      allow create: if isValidId(announcementId) &&
+                       isAdmin() &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'tag', 'published', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'tag', 'published', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       isValidAnnouncement(incoming());
+
+      allow update: if isValidId(announcementId) &&
+                       isAdmin() &&
+                       isValidAnnouncement(incoming()) &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'tag', 'published', 'updatedAt']);
+
+      allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    // --- 10. ACTIVITY LOGS (AUDIT TRAIL) ---
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(logId) &&
+                       isSignedIn() &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+                       incoming().actorEmail is string && incoming().actorEmail.size() <= 150 &&
+                       incoming().actorRole is string && incoming().actorRole.size() >= 2 && incoming().actorRole.size() <= 40 &&
+                       incoming().action is string && incoming().action.size() >= 2 && incoming().action.size() <= 80 &&
+                       incoming().targetType is string && incoming().targetType.size() >= 2 && incoming().targetType.size() <= 60 &&
+                       incoming().targetId is string && incoming().targetId.size() >= 1 && incoming().targetId.size() <= 128 &&
+                       incoming().summary is string && incoming().summary.size() >= 2 && incoming().summary.size() <= 300 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}

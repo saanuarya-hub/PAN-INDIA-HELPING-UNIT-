@@ -1,0 +1,332 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and role metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": [
+            "SUPER_ADMIN",
+            "DISTRICT_ADMIN",
+            "BLOCK_COORDINATOR",
+            "PANCHAYAT_COORDINATOR",
+            "VMG_ADMIN",
+            "REGISTERED_MEMBER",
+            "SELLER_ENTREPRENEUR"
+          ]
+        },
+        "preferredLanguage": { "type": "string", "enum": ["EN", "HI"] },
+        "assignedDistrict": { "type": "string" },
+        "assignedBlock": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "email", "role", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorised administrator access record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "DISTRICT_ADMIN", "BLOCK_COORDINATOR", "PANCHAYAT_COORDINATOR", "VMG_ADMIN"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "role", "createdAt", "updatedAt"]
+    },
+    "MemberRegistration": {
+      "title": "MemberRegistration",
+      "description": "PIHU digital member enrolment record with PII safeguards and approval history.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberId": { "type": "string", "description": "Generated upon admin approval" },
+        "fullName": { "type": "string" },
+        "guardianName": { "type": "string" },
+        "gender": { "type": "string" },
+        "dob": { "type": "string" },
+        "mobile": { "type": "string" },
+        "email": { "type": "string" },
+        "aadhaarConsent": { "type": "boolean" },
+        "aadhaarLast4": { "type": "string" },
+        "address": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "block": { "type": "string" },
+        "panchayat": { "type": "string" },
+        "village": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "occupation": { "type": "string" },
+        "shgName": { "type": "string" },
+        "membershipCategory": { "type": "string" },
+        "skillsInterests": { "type": "string" },
+        "bankDetailsConsent": { "type": "boolean" },
+        "bankAccountMasked": { "type": "string" },
+        "ifscCode": { "type": "string" },
+        "photoUri": { "type": "string" },
+        "consentAccepted": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "RETURNED", "REJECTED"] },
+        "approvalNote": { "type": "string" },
+        "approvedBy": { "type": "string" },
+        "approvalHistory": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "memberId", "fullName", "guardianName", "gender", "dob", "mobile",
+        "aadhaarConsent", "address", "state", "district", "block", "panchayat", "village",
+        "pinCode", "occupation", "membershipCategory", "skillsInterests", "bankDetailsConsent",
+        "consentAccepted", "status", "approvalHistory", "createdAt", "updatedAt"
+      ]
+    },
+    "VillageMotherGroup": {
+      "title": "VillageMotherGroup",
+      "description": "Village Mother Group (VMG) formation and leadership record.",
+      "type": "object",
+      "properties": {
+        "vmgCode": { "type": "string" },
+        "groupName": { "type": "string" },
+        "formationDate": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "block": { "type": "string" },
+        "panchayat": { "type": "string" },
+        "village": { "type": "string" },
+        "objectives": { "type": "string" },
+        "activities": { "type": "string" },
+        "presidentName": { "type": "string" },
+        "secretaryName": { "type": "string" },
+        "treasurerName": { "type": "string" },
+        "productionCoordinator": { "type": "string" },
+        "marketingCoordinator": { "type": "string" },
+        "logisticsCoordinator": { "type": "string" },
+        "memberCount": { "type": "integer" },
+        "memberSummary": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "RETURNED"] },
+        "approvalNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "vmgCode", "groupName", "formationDate", "state", "district", "block", "panchayat",
+        "village", "objectives", "activities", "presidentName", "secretaryName", "treasurerName",
+        "memberCount", "memberSummary", "createdByUid", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "VmgMeeting": {
+      "title": "VmgMeeting",
+      "description": "Village Mother Group meeting, attendance, and resolution record.",
+      "type": "object",
+      "properties": {
+        "vmgId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "meetingDate": { "type": "string" },
+        "agenda": { "type": "string" },
+        "attendeeCount": { "type": "integer" },
+        "attendeesNote": { "type": "string" },
+        "minutes": { "type": "string" },
+        "resolutions": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "vmgId", "createdByUid", "meetingDate", "agenda", "attendeeCount",
+        "attendeesNote", "minutes", "resolutions", "createdAt", "updatedAt"
+      ]
+    },
+    "SellerProfile": {
+      "title": "SellerProfile",
+      "description": "SHG or rural entrepreneur seller registration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "shgOrEnterpriseName": { "type": "string" },
+        "village": { "type": "string" },
+        "block": { "type": "string" },
+        "district": { "type": "string" },
+        "mobile": { "type": "string" },
+        "categoryFocus": { "type": "string" },
+        "fssaiNumber": { "type": "string" },
+        "hasFssaiCompliance": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "sellerName", "shgOrEnterpriseName", "village", "block", "district",
+        "mobile", "categoryFocus", "hasFssaiCompliance", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "MarketplaceProduct": {
+      "title": "MarketplaceProduct",
+      "description": "Village marketplace product listing with FSSAI and stock compliance.",
+      "type": "object",
+      "properties": {
+        "sellerUid": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "shgName": { "type": "string" },
+        "name": { "type": "string" },
+        "nameHi": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "village": { "type": "string" },
+        "district": { "type": "string" },
+        "priceInr": { "type": "number" },
+        "unit": { "type": "string" },
+        "stock": { "type": "integer" },
+        "specifications": { "type": "string" },
+        "mfgDate": { "type": "string" },
+        "expiryDate": { "type": "string" },
+        "licenceInfo": { "type": "string" },
+        "fssaiCompliant": { "type": "boolean" },
+        "requiresFssai": { "type": "boolean" },
+        "imageKey": { "type": "string" },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sellerUid", "sellerName", "shgName", "name", "description", "category",
+        "village", "district", "priceInr", "unit", "stock", "specifications",
+        "licenceInfo", "fssaiCompliant", "requiresFssai", "approvalStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "OrderRequest": {
+      "title": "OrderRequest",
+      "description": "Marketplace order request / enquiry (no live online payment).",
+      "type": "object",
+      "properties": {
+        "buyerUid": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "buyerPhone": { "type": "string" },
+        "deliveryVillageAddress": { "type": "string" },
+        "itemsSummary": { "type": "array" },
+        "totalAmountInr": { "type": "number" },
+        "itemCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["REQUESTED", "CONFIRMED", "DISPATCHED", "COMPLETED", "CANCELLED"] },
+        "paymentMode": { "type": "string", "enum": ["ENQUIRY_ONLY"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "buyerUid", "buyerName", "buyerPhone", "deliveryVillageAddress", "itemsSummary",
+        "totalAmountInr", "itemCount", "status", "paymentMode", "createdAt", "updatedAt"
+      ]
+    },
+    "EnquiryRecord": {
+      "title": "EnquiryRecord",
+      "description": "Customer, partnership/CSR, or contact enquiry record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderEmail": { "type": "string" },
+        "senderPhone": { "type": "string" },
+        "enquiryType": { "type": "string", "enum": ["GENERAL", "PRODUCT", "CSR_PARTNERSHIP", "SCHEME_HELP"] },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "productId": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED"] },
+        "adminReply": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "senderName", "senderPhone", "enquiryType", "subject",
+        "message", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "SiteAnnouncement": {
+      "title": "SiteAnnouncement",
+      "description": "Admin-managed bilingual institutional notice or update.",
+      "type": "object",
+      "properties": {
+        "titleEn": { "type": "string" },
+        "titleHi": { "type": "string" },
+        "bodyEn": { "type": "string" },
+        "bodyHi": { "type": "string" },
+        "tag": { "type": "string" },
+        "published": { "type": "boolean" },
+        "authorUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleEn", "titleHi", "bodyEn", "bodyHi", "tag", "published", "authorUid", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable admin and system audit trail entry.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and RBAC role assignment."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator access records."
+    },
+    "/member_registrations/{registrationId}": {
+      "schema": { "$ref": "#/entities/MemberRegistration" },
+      "description": "PII-protected member registrations and digital IDs."
+    },
+    "/vmgs/{vmgId}": {
+      "schema": { "$ref": "#/entities/VillageMotherGroup" },
+      "description": "Village Mother Groups and leadership records."
+    },
+    "/vmgs/{vmgId}/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/VmgMeeting" },
+      "description": "Meetings, attendance, and resolutions for each VMG."
+    },
+    "/sellers/{sellerId}": {
+      "schema": { "$ref": "#/entities/SellerProfile" },
+      "description": "Seller and SHG entrepreneur applications."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/MarketplaceProduct" },
+      "description": "PIHU Village Marketplace product listings."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderRequest" },
+      "description": "Customer order requests (enquiry mode, no online payment)."
+    },
+    "/enquiries/{enquiryId}": {
+      "schema": { "$ref": "#/entities/EnquiryRecord" },
+      "description": "Contact, product, and CSR partnership enquiries."
+    },
+    "/site_announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/SiteAnnouncement" },
+      "description": "Admin-managed bilingual institutional notices."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable audit trail for administrative actions."
+    }
+  }
+}
