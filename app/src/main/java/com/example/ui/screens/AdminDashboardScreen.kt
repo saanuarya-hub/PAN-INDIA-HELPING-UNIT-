@@ -17,13 +17,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.TableView
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,6 +50,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ActivityLog
 import com.example.data.model.EnquiryRecord
 import com.example.data.model.MarketplaceProduct
@@ -56,7 +65,9 @@ import com.example.data.model.UserRole
 import com.example.data.model.VillageMotherGroup
 import com.example.localization.AppLanguage
 import com.example.localization.t
+import com.example.ui.components.MemberCardView
 import com.example.ui.components.PihuStatusChip
+import com.example.ui.components.QrScannerScreen
 import com.example.ui.components.SectionHeader
 import com.example.ui.viewmodel.PihuViewModel
 import com.example.util.CardAndExportManager
@@ -80,6 +91,9 @@ fun AdminDashboardScreen(
     var adminTab by remember { mutableStateOf("OVERVIEW") }
     var memberSearch by remember { mutableStateOf("") }
     var memberStatusFilter by remember { mutableStateOf("ALL") }
+    var previewCardMember by remember { mutableStateOf<MemberRegistration?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    val scannedMemberState by viewModel.scannedMemberState.collectAsStateWithLifecycle()
 
     // Announcement CMS fields
     var cmsTitleEn by remember { mutableStateOf("") }
@@ -127,6 +141,19 @@ fun AdminDashboardScreen(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
+                    }
+                    if (currentRole.isStaff) {
+                        Button(
+                            onClick = { showQrScanner = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .testTag("admin_scan_qr_button")
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(lang.t("Scan Member ID QR Code", "सदस्य कार्ड QR कोड स्कैन करें"))
+                        }
                     }
                 }
             }
@@ -294,13 +321,28 @@ fun AdminDashboardScreen(
 
                 "MEMBERS" -> {
                     item {
-                        OutlinedTextField(
-                            value = memberSearch,
-                            onValueChange = { memberSearch = it },
-                            label = { Text(lang.t("Search name, mobile, Member ID, village...", "नाम, मोबाइल, आईडी, गाँव खोजें...")) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = memberSearch,
+                                onValueChange = { memberSearch = it },
+                                label = { Text(lang.t("Search name, mobile, Member ID, village...", "नाम, मोबाइल, आईडी, गाँव खोजें...")) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = { showQrScanner = true },
+                                modifier = Modifier.testTag("members_tab_scan_qr_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.QrCodeScanner,
+                                    contentDescription = lang.t("Scan QR", "QR स्कैन")
+                                )
+                            }
+                        }
                     }
                     item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -328,7 +370,10 @@ fun AdminDashboardScreen(
                                 }
                                 Text("${m.fullName} (${m.mobile})", fontWeight = FontWeight.Bold)
                                 Text("${m.membershipCategory} • ${m.village}, ${m.block}, ${m.district}", style = MaterialTheme.typography.bodySmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Button(onClick = { viewModel.reviewMember(m, "APPROVED", "Verified by admin") }) {
                                         Text(lang.t("Approve & ID", "स्वीकृत करें"))
                                     }
@@ -337,6 +382,11 @@ fun AdminDashboardScreen(
                                     }
                                     TextButton(onClick = { viewModel.reviewMember(m, "REJECTED", "Not eligible") }) {
                                         Text(lang.t("Reject", "अस्वीकृत"))
+                                    }
+                                    OutlinedButton(onClick = { previewCardMember = m }) {
+                                        Icon(Icons.Default.Badge, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(lang.t("ID Card", "आईडी कार्ड"))
                                     }
                                 }
                             }
@@ -519,6 +569,150 @@ fun AdminDashboardScreen(
                 }
             }
         }
+    }
+
+    val cardTarget = previewCardMember
+    if (cardTarget != null) {
+        AlertDialog(
+            onDismissRequest = { previewCardMember = null },
+            title = { Text(lang.t("Digital Member ID Card", "डिजिटल सदस्य पहचान पत्र")) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    MemberCardView(
+                        member = cardTarget,
+                        lang = lang,
+                        onPrintCard = {
+                            CardAndExportManager.printMemberIdCard(context, cardTarget)
+                                .onFailure { viewModel.showFeedback(it.localizedMessage ?: "Print failed") }
+                        },
+                        onDownloadCard = {
+                            CardAndExportManager.exportAndShareMemberIdCard(context, cardTarget)
+                                .onSuccess { viewModel.showFeedback(lang.t("ID card ready to share.", "आईडी कार्ड साझा करने हेतु तैयार।")) }
+                                .onFailure { viewModel.showFeedback(it.localizedMessage ?: "Export failed") }
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { previewCardMember = null }) {
+                    Text(lang.t("Close", "बंद करें"))
+                }
+            }
+        )
+    }
+
+    if (showQrScanner) {
+        Dialog(
+            onDismissRequest = { showQrScanner = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            QrScannerScreen(
+                lang = lang,
+                onQrDetected = { rawQr ->
+                    showQrScanner = false
+                    viewModel.lookupMemberByQr(rawQr)
+                },
+                onClose = { showQrScanner = false }
+            )
+        }
+    }
+
+    val scanState = scannedMemberState
+    if (scanState != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.clearScannedMember() },
+            title = {
+                Text(
+                    when (scanState) {
+                        is UiState.Loading -> lang.t("Verifying Member...", "सदस्य सत्यापन हो रहा है...")
+                        is UiState.Error -> lang.t("Scan Lookup Failed", "स्कैन खोज विफल")
+                        is UiState.Success -> lang.t("Verified Member Profile", "सत्यापित सदस्य प्रोफ़ाइल")
+                    }
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    when (scanState) {
+                        is UiState.Loading -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator()
+                                Spacer(Modifier.width(12.dp))
+                                Text(lang.t("Fetching member record from Firestore...", "Firestore से सदस्य विवरण लाया जा रहा है..."))
+                            }
+                        }
+                        is UiState.Error -> {
+                            Text(
+                                text = scanState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        is UiState.Success -> {
+                            val scannedMember = scanState.data
+                            if (scannedMember != null) {
+                                MemberCardView(
+                                    member = scannedMember,
+                                    lang = lang,
+                                    onPrintCard = {
+                                        CardAndExportManager.printMemberIdCard(context, scannedMember)
+                                            .onFailure { viewModel.showFeedback(it.localizedMessage ?: "Print failed") }
+                                    },
+                                    onDownloadCard = {
+                                        CardAndExportManager.exportAndShareMemberIdCard(context, scannedMember)
+                                            .onSuccess { viewModel.showFeedback(lang.t("ID card ready to share.", "आईडी कार्ड साझा करने हेतु तैयार।")) }
+                                            .onFailure { viewModel.showFeedback(it.localizedMessage ?: "Export failed") }
+                                    }
+                                )
+                                HorizontalDivider()
+                                Text(
+                                    text = lang.t("Quick Verification Actions", "त्वरित सत्यापन कार्यवाही"),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Button(onClick = { viewModel.reviewMember(scannedMember, "APPROVED", "Verified via QR scan") }) {
+                                        Text(lang.t("Approve & ID", "स्वीकृत करें"))
+                                    }
+                                    OutlinedButton(onClick = { viewModel.reviewMember(scannedMember, "RETURNED", "Needs clarification") }) {
+                                        Text(lang.t("Return", "लौटाएँ"))
+                                    }
+                                    TextButton(onClick = { viewModel.reviewMember(scannedMember, "REJECTED", "Not eligible") }) {
+                                        Text(lang.t("Reject", "अस्वीकृत"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.clearScannedMember()
+                        showQrScanner = true
+                    }
+                ) {
+                    Text(lang.t("Scan Another", "पुनः स्कैन करें"))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.clearScannedMember() }) {
+                    Text(lang.t("Close", "बंद करें"))
+                }
+            }
+        )
     }
 }
 

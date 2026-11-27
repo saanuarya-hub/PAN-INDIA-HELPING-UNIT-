@@ -59,6 +59,9 @@ class PihuViewModel(
     private val _selectedVmgId = MutableStateFlow<String?>(null)
     val selectedVmgId: StateFlow<String?> = _selectedVmgId.asStateFlow()
 
+    private val _scannedMemberState = MutableStateFlow<UiState<MemberRegistration?>?>(null)
+    val scannedMemberState: StateFlow<UiState<MemberRegistration?>?> = _scannedMemberState.asStateFlow()
+
     init {
         viewModelScope.launch {
             repository.ensureUserProfile(currentUserId, currentUserName, currentUserEmail)
@@ -209,11 +212,34 @@ class PihuViewModel(
             repository.reviewMemberRegistration(reg, status, note, currentRole.value)
                 .onSuccess {
                     _feedbackMessage.value = "${reg.fullName} updated to $status"
+                    val currentScanned = (_scannedMemberState.value as? UiState.Success)?.data
+                    if (currentScanned?.id == reg.id) {
+                        lookupMemberByQr(reg.id)
+                    }
                 }
                 .onFailure {
                     _feedbackMessage.value = it.localizedMessage ?: "Failed to update member"
                 }
         }
+    }
+
+    fun lookupMemberByQr(rawQrValue: String) {
+        _scannedMemberState.value = UiState.Loading
+        viewModelScope.launch {
+            repository.fetchMemberByQrCode(rawQrValue)
+                .onSuccess { member ->
+                    _scannedMemberState.value = UiState.Success(member)
+                }
+                .onFailure { err ->
+                    _scannedMemberState.value = UiState.Error(
+                        err.localizedMessage ?: "Unable to retrieve member profile"
+                    )
+                }
+        }
+    }
+
+    fun clearScannedMember() {
+        _scannedMemberState.value = null
     }
 
     fun createVmg(vmg: VillageMotherGroup, onSuccess: () -> Unit = {}) {

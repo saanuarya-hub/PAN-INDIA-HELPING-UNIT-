@@ -336,6 +336,57 @@ class PihuRepository(
         }
     }
 
+    suspend fun fetchMemberByQrCode(rawQrValue: String): Result<MemberRegistration> {
+        val trimmed = rawQrValue.trim()
+        val extractedId = if (trimmed.startsWith("PIHU|")) {
+            trimmed.split("|")
+                .firstOrNull { it.startsWith("DOC:") || it.startsWith("ID:") }
+                ?.substringAfter(":")
+                ?.trim()
+                .orEmpty()
+        } else {
+            trimmed
+        }
+
+        if (extractedId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Scanned QR code is empty or invalid."))
+        }
+
+        val validDocIdRegex = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+        val docPath = "member_registrations/$extractedId"
+        return try {
+            requireUserId()
+            if (validDocIdRegex.matches(extractedId)) {
+                val docSnap = db.collection("member_registrations").document(extractedId).get().await()
+                if (docSnap.exists()) {
+                    val member = docSnap.toObject(MemberRegistration::class.java, ServerTimestampBehavior.ESTIMATE)
+                    if (member != null) {
+                        return Result.success(member)
+                    }
+                }
+            }
+
+            // Fallback: lookup by assigned PIHU Member ID (e.g. PIHU-HZB-2026-XXXX)
+            val querySnap = db.collection("member_registrations")
+                .whereEqualTo("memberId", extractedId)
+                .limit(1)
+                .get()
+                .await()
+            val matched = querySnap.documents.firstOrNull()
+                ?.toObject(MemberRegistration::class.java, ServerTimestampBehavior.ESTIMATE)
+            if (matched != null) {
+                Result.success(matched)
+            } else {
+                Result.failure(NoSuchElementException("No member record found for ID: $extractedId"))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, docPath)
+            Result.failure(e)
+        }
+    }
+
     // --- VILLAGE MOTHER GROUPS (VMG) ---
 
     fun observeVisibleVmgs(uid: String, isStaff: Boolean): Flow<List<VillageMotherGroup>> =

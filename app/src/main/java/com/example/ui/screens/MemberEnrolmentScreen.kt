@@ -68,13 +68,11 @@ import com.example.data.model.UiState
 import com.example.localization.AppLanguage
 import com.example.localization.PihuConstants
 import com.example.localization.t
-import com.example.ui.components.PihuStatusChip
+import com.example.ui.components.MemberCardView
 import com.example.ui.components.PrivacyAndTermsDialog
 import com.example.ui.components.SectionHeader
-import com.example.ui.components.TricolorAccentBar
 import com.example.ui.viewmodel.PihuViewModel
 import com.example.util.CardAndExportManager
-import com.example.util.QrCodeGenerator
 
 @Composable
 fun MemberEnrolmentScreen(
@@ -170,6 +168,12 @@ fun MemberEnrolmentScreen(
                             MemberCardAndStatus(
                                 reg = reg,
                                 lang = lang,
+                                onPrintCard = {
+                                    CardAndExportManager.printMemberIdCard(context, reg)
+                                        .onFailure {
+                                            viewModel.showFeedback(it.localizedMessage ?: "Print failed")
+                                        }
+                                },
                                 onDownloadCard = {
                                     CardAndExportManager.exportAndShareMemberIdCard(context, reg)
                                         .onSuccess {
@@ -192,120 +196,46 @@ fun MemberEnrolmentScreen(
 private fun MemberCardAndStatus(
     reg: MemberRegistration,
     lang: AppLanguage,
+    onPrintCard: () -> Unit,
     onDownloadCard: () -> Unit
 ) {
-    val idLabel = reg.memberId.ifBlank { lang.t("Pending Admin ID", "प्रशासक स्वीकृति लंबित") }
-    val qrBitmap = remember(reg.id, reg.memberId, reg.status, reg.fullName) {
-        val qrPayload = "PIHU|ID:${reg.memberId.ifBlank { reg.id }}|NAME:${reg.fullName}|VILLAGE:${reg.village}|DISTRICT:${reg.district}|STATUS:${reg.status}"
-        QrCodeGenerator.generateQrBitmap(qrPayload, 220)
-    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MemberCardView(
+            member = reg,
+            lang = lang,
+            onPrintCard = onPrintCard,
+            onDownloadCard = onDownloadCard
+        )
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            TricolorAccentBar(Modifier.clip(RoundedCornerShape(4.dp)))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        if (!reg.approvalNote.isNullOrBlank() || reg.approvalHistory.isNotEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Image(
-                        painter = painterResource(id = R.drawable.pihu_logo),
-                        contentDescription = "PIHU Logo",
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                    )
-                    Column {
-                        Text("PIHU DIGITAL MEMBER CARD", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        Text(idLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
-                    }
-                }
-                PihuStatusChip(status = reg.status)
-            }
-
-            HorizontalDivider()
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(reg.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("${lang.t("Guardian", "पिता/पति")}: ${reg.guardianName}", style = MaterialTheme.typography.bodySmall)
-                    Text("${lang.t("Category", "श्रेणी")}: ${reg.membershipCategory}", style = MaterialTheme.typography.bodySmall)
-                    if (!reg.shgName.isNullOrBlank()) {
-                        Text("SHG: ${reg.shgName}", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text("${reg.village}, ${reg.panchayat}, ${reg.block}", style = MaterialTheme.typography.bodySmall)
-                    Text("${reg.district}, ${reg.state} - ${reg.pinCode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (!reg.photoUri.isNullOrBlank()) {
-                        AsyncImage(
-                            model = Uri.parse(reg.photoUri),
-                            contentDescription = "Member Photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (!reg.approvalNote.isNullOrBlank()) {
+                        Text(
+                            "${lang.t("Admin Note", "प्रशासक टिप्पणी")}: ${reg.approvalNote}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(Modifier.height(6.dp))
                     }
-                    Image(
-                        bitmap = qrBitmap.asImageBitmap(),
-                        contentDescription = "Member QR Code",
-                        modifier = Modifier.size(84.dp)
-                    )
-                }
-            }
-
-            if (reg.status == "APPROVED") {
-                Button(
-                    onClick = onDownloadCard,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("download_member_id_card_button")
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(lang.t("Download / Share Printable ID Card", "प्रिंट करने योग्य आईडी कार्ड डाउनलोड करें"))
-                }
-            } else {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = lang.t(
-                            "Verification Status: ${reg.status}. Once an authorised administrator approves your record, your unique PIHU Member ID and downloadable card will unlock.",
-                            "सत्यापन स्थिति: ${reg.status}। अधिकृत प्रशासक द्वारा स्वीकृति के बाद आपका विशिष्ट PIHU सदस्य आईडी कार्ड डाउनलोड के लिए सक्रिय होगा।"
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
-
-            if (!reg.approvalNote.isNullOrBlank()) {
-                Text("${lang.t("Admin Note", "प्रशासक टिप्पणी")}: ${reg.approvalNote}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            }
-
-            if (reg.approvalHistory.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(lang.t("Approval History:", "अनुमोदन इतिहास:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    reg.approvalHistory.forEach { h ->
-                        Text("• $h", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (reg.approvalHistory.isNotEmpty()) {
+                        Text(
+                            lang.t("Approval History:", "अनुमोदन इतिहास:"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        reg.approvalHistory.forEach { h ->
+                            Text(
+                                "• $h",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

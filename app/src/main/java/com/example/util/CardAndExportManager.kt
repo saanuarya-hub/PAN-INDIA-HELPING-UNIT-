@@ -10,6 +10,15 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
+import android.print.pdf.PrintedPdfDocument
 import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.model.EnquiryRecord
@@ -45,107 +54,180 @@ object CardAndExportManager {
         context.startActivity(chooser)
     }
 
+    fun renderMemberIdCardBitmap(context: Context, member: MemberRegistration): Bitmap {
+        val width = 1080
+        val height = 660
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        // Background card
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+
+        // Saffron top band & Green bottom band (Tricolor institutional border)
+        val saffronPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8D4B00") }
+        val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#006D30") }
+        canvas.drawRect(0f, 0f, width.toFloat(), 118f, saffronPaint)
+        canvas.drawRect(0f, height - 56f, width.toFloat(), height.toFloat(), greenPaint)
+
+        // Official PIHU logo
+        val logoBmp = BitmapFactory.decodeResource(context.resources, R.drawable.pihu_logo)
+        if (logoBmp != null) {
+            val logoRect = Rect(28, 16, 114, 102)
+            canvas.drawBitmap(logoBmp, null, logoRect, null)
+        }
+
+        // Header Text
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 36f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFDCC3")
+            textSize = 20f
+        }
+        canvas.drawText("PIHU – PAN INDIA HELPING UNIT", 136f, 54f, titlePaint)
+        canvas.drawText("Digital Community Member Card (Concept-Stage Initiative)", 136f, 88f, subHeaderPaint)
+
+        // Member ID & Doc ID pill
+        val idLabel = member.memberId.ifBlank { "PENDING-VERIFICATION" }
+        val docId = member.id.ifBlank { idLabel }
+        val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (member.status == "APPROVED") Color.parseColor("#E6F4EA") else Color.parseColor("#FFF3E0")
+        }
+        canvas.drawRoundRect(RectF(36f, 140f, 730f, 194f), 14f, 14f, pillPaint)
+        val idTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (member.status == "APPROVED") Color.parseColor("#006D30") else Color.parseColor("#8D4B00")
+            textSize = 24f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        canvas.drawText("ID: $idLabel  •  Doc: ${docId.take(12)}", 54f, 176f, idTextPaint)
+
+        // Member details
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4B554E")
+            textSize = 22f
+        }
+        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111C2D")
+            textSize = 25f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+
+        var y = 242f
+        fun drawRow(label: String, value: String) {
+            canvas.drawText(label, 38f, y, labelPaint)
+            canvas.drawText(value.take(36), 230f, y, valuePaint)
+            y += 46f
+        }
+
+        drawRow("Name:", member.fullName)
+        drawRow("S/o / W/o:", member.guardianName)
+        drawRow("Category:", member.membershipCategory)
+        drawRow("SHG:", member.shgName ?: "Individual / Community")
+        drawRow("Village / Block:", "${member.village}, ${member.block}")
+        drawRow("District / State:", "${member.district}, ${member.state} - ${member.pinCode}")
+        drawRow("Mobile / Status:", "${member.mobile} • ${member.status}")
+
+        // QR Code generated from unique Firestore document ID
+        val qrBmp = QrCodeGenerator.generateQrBitmap(docId, 260)
+        canvas.drawBitmap(qrBmp, 770f, 155f, null)
+
+        val qrCaption = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4B554E")
+            textSize = 18f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("Doc ID QR Verification", 900f, 442f, qrCaption)
+        canvas.drawText("Contact: +91 9308686273", 900f, 470f, qrCaption)
+
+        // Footer disclaimer
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 19f
+        }
+        canvas.drawText(
+            "Note: Community initiative card (pre-registration stage); not a government or legal NGO certificate.",
+            32f,
+            height - 20f,
+            footerPaint
+        )
+
+        return bitmap
+    }
+
+    fun printMemberIdCard(context: Context, member: MemberRegistration): Result<Unit> = runCatching {
+        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+            ?: error("Print service unavailable on this device")
+        val cardBitmap = renderMemberIdCardBitmap(context, member)
+        val jobName = "PIHU_Member_Card_${member.memberId.ifBlank { member.id }}"
+
+        val adapter = object : PrintDocumentAdapter() {
+            private var attributes: PrintAttributes? = null
+
+            override fun onLayout(
+                oldAttributes: PrintAttributes?,
+                newAttributes: PrintAttributes,
+                cancellationSignal: CancellationSignal?,
+                callback: LayoutResultCallback,
+                extras: Bundle?
+            ) {
+                attributes = newAttributes
+                if (cancellationSignal?.isCanceled == true) {
+                    callback.onLayoutCancelled()
+                    return
+                }
+                val info = PrintDocumentInfo.Builder("$jobName.pdf")
+                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(1)
+                    .build()
+                callback.onLayoutFinished(info, true)
+            }
+
+            override fun onWrite(
+                pages: Array<out PageRange>,
+                destination: ParcelFileDescriptor,
+                cancellationSignal: CancellationSignal?,
+                callback: WriteResultCallback
+            ) {
+                val attrs = attributes ?: PrintAttributes.Builder()
+                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .build()
+                val pdf = PrintedPdfDocument(context, attrs)
+                try {
+                    val page = pdf.startPage(0)
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onWriteCancelled()
+                        return
+                    }
+                    val pageCanvas = page.canvas
+                    val margin = 36f
+                    val availableWidth = pageCanvas.width - margin * 2f
+                    val scale = availableWidth / cardBitmap.width.toFloat()
+                    val destHeight = cardBitmap.height * scale
+                    val destRect = RectF(margin, margin, margin + availableWidth, margin + destHeight)
+                    pageCanvas.drawBitmap(cardBitmap, null, destRect, null)
+                    pdf.finishPage(page)
+                    FileOutputStream(destination.fileDescriptor).use { out ->
+                        pdf.writeTo(out)
+                    }
+                    callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                } catch (e: Exception) {
+                    callback.onWriteFailed(e.localizedMessage ?: "Failed to write PDF")
+                } finally {
+                    pdf.close()
+                }
+            }
+        }
+
+        printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+    }
+
     fun exportAndShareMemberIdCard(context: Context, member: MemberRegistration): Result<File> =
         runCatching {
-            val width = 1080
-            val height = 660
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-
-            // Background card
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-
-            // Saffron top band & Green bottom band (Tricolor institutional border)
-            val saffronPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8D4B00") }
-            val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#006D30") }
-            canvas.drawRect(0f, 0f, width.toFloat(), 118f, saffronPaint)
-            canvas.drawRect(0f, height - 56f, width.toFloat(), height.toFloat(), greenPaint)
-
-            // Official PIHU logo
-            val logoBmp = BitmapFactory.decodeResource(context.resources, R.drawable.pihu_logo)
-            if (logoBmp != null) {
-                val logoRect = Rect(28, 16, 114, 102)
-                canvas.drawBitmap(logoBmp, null, logoRect, null)
-            }
-
-            // Header Text
-            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = 36f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#FFDCC3")
-                textSize = 20f
-            }
-            canvas.drawText("PIHU – PAN INDIA HELPING UNIT", 136f, 54f, titlePaint)
-            canvas.drawText("Digital Community Member Card (Concept-Stage Initiative)", 136f, 88f, subHeaderPaint)
-
-            // Member ID pill
-            val idLabel = member.memberId.ifBlank { "PENDING-VERIFICATION" }
-            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (member.status == "APPROVED") Color.parseColor("#E6F4EA") else Color.parseColor("#FFF3E0")
-            }
-            canvas.drawRoundRect(RectF(36f, 140f, 520f, 194f), 14f, 14f, pillPaint)
-            val idTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (member.status == "APPROVED") Color.parseColor("#006D30") else Color.parseColor("#8D4B00")
-                textSize = 26f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            canvas.drawText("ID: $idLabel", 54f, 177f, idTextPaint)
-
-            // Member details
-            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#4B554E")
-                textSize = 22f
-            }
-            val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#111C2D")
-                textSize = 26f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-
-            var y = 242f
-            fun drawRow(label: String, value: String) {
-                canvas.drawText(label, 38f, y, labelPaint)
-                canvas.drawText(value.take(36), 230f, y, valuePaint)
-                y += 46f
-            }
-
-            drawRow("Name:", member.fullName)
-            drawRow("S/o / W/o:", member.guardianName)
-            drawRow("Category:", member.membershipCategory)
-            drawRow("SHG:", member.shgName ?: "Individual / Community")
-            drawRow("Village / Block:", "${member.village}, ${member.block}")
-            drawRow("District / State:", "${member.district}, ${member.state} - ${member.pinCode}")
-            drawRow("Status:", member.status)
-
-            // QR Code
-            val qrContent = "PIHU|ID:$idLabel|NAME:${member.fullName}|VILLAGE:${member.village}|DISTRICT:${member.district}|STATUS:${member.status}"
-            val qrBmp = QrCodeGenerator.generateQrBitmap(qrContent, 260)
-            canvas.drawBitmap(qrBmp, 770f, 165f, null)
-
-            val qrCaption = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#4B554E")
-                textSize = 18f
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText("Scan to verify PIHU ID", 900f, 452f, qrCaption)
-            canvas.drawText("Contact: +91 9308686273", 900f, 480f, qrCaption)
-
-            // Footer disclaimer
-            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = 19f
-            }
-            canvas.drawText(
-                "Note: Community initiative card (pre-registration stage); not a government or legal NGO certificate.",
-                32f,
-                height - 20f,
-                footerPaint
-            )
-
+            val bitmap = renderMemberIdCardBitmap(context, member)
+            val idLabel = member.memberId.ifBlank { member.id.ifBlank { "PENDING-VERIFICATION" } }
             val dir = File(context.cacheDir, "exports").apply { mkdirs() }
             val safeName = idLabel.replace(Regex("[^a-zA-Z0-9_-]"), "_")
             val outFile = File(dir, "PIHU_ID_$safeName.png")
